@@ -3,13 +3,13 @@ import './globals.css';
 import Header from '@/components/Header';
 
 export const metadata: Metadata = {
-  title: 'നാട് നമ്മുടെ — Nadu Nammude | Kerala Impact News',
-  description: 'Understand how world, Indian, and Kerala politics directly impacts your daily life. Plain-language impact chains for every Keralite — from Gulf tensions to vegetable prices.',
-  keywords: ['Kerala', 'politics', 'impact', 'news', 'Malayalam', 'Gulf', 'India', 'civic education'],
+  title: 'നാട് നമ്മുടെ — Nadu Nammude | Global Events → Kerala Impact',
+  description: 'We monitor every significant world event and show Kerala people exactly how it affects their life, family, money, and safety. Real-time global event tracking with Kerala human impact reports.',
+  keywords: ['Kerala', 'global events', 'impact', 'Gulf', 'diaspora', 'remittance', 'Malayalam', 'disaster', 'conflict', 'oil price', 'exchange rate', 'NORKA'],
   authors: [{ name: 'Nadu Nammude' }],
   openGraph: {
     title: 'നാട് നമ്മുടെ — Nadu Nammude',
-    description: 'How does the news affect YOU? Kerala\'s civic education platform.',
+    description: 'How do world events affect YOU? Kerala\'s global impact monitoring platform.',
     type: 'website',
     locale: 'en_IN',
   },
@@ -32,15 +32,20 @@ export default function RootLayout({
           {children}
         </main>
         <footer className="border-t border-white/[0.04] py-8 mt-16">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6">
             <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
               <div className="flex items-center gap-2">
                 <span className="text-lg">🌴</span>
                 <span className="text-sm font-semibold text-white/60 font-malayalam">നാട് നമ്മുടെ</span>
               </div>
               <p className="text-xs text-white/25 text-center sm:text-right max-w-md">
-                A non-partisan civic education platform. We explain facts and consequences — not opinions about parties.
+                We monitor world events and translate them into Kerala human impact reports. Unbiased. Factual. Actionable. Not a news website — an impact analysis platform.
               </p>
+            </div>
+            <div className="flex flex-wrap justify-center gap-3 mt-4">
+              {['GDELT', 'GDACS (UN)', 'USGS', 'ReliefWeb', 'Kerala Migration Survey', 'NORKA', 'RBI'].map(s => (
+                <span key={s} className="text-[9px] text-white/15">{s}</span>
+              ))}
             </div>
           </div>
         </footer>

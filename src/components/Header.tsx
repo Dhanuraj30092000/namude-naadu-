@@ -2,13 +2,11 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import LanguageToggle from './LanguageToggle';
 import { useState } from 'react';
 
 const navLinks = [
-  { href: '/', label: 'Home', labelMl: 'ഹോം', icon: '🏠' },
-  { href: '/topics', label: 'Topics', labelMl: 'വിഷയങ്ങൾ', icon: '📋' },
-  { href: '/bills', label: 'Bills', labelMl: 'ബില്ലുകൾ', icon: '📜' },
+  { href: '/', label: 'Live Events', labelMl: 'ലൈവ് ഇവന്റുകൾ', icon: '🌍' },
+  { href: '/about', label: 'About', labelMl: 'വിവരം', icon: 'ℹ️' },
 ];
 
 export default function Header() {
@@ -17,7 +15,7 @@ export default function Header() {
 
   return (
     <header className="sticky top-0 z-50 backdrop-blur-2xl bg-[#0a0a0f]/80 border-b border-white/[0.04]">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6">
         <div className="flex items-center justify-between h-16">
           {/* Logo */}
           <Link href="/" className="flex items-center gap-3 group">
@@ -28,8 +26,8 @@ export default function Header() {
               <span className="text-sm font-bold text-white/90 tracking-tight leading-none">
                 നാട് നമ്മുടെ
               </span>
-              <span className="text-[9px] text-white/30 tracking-[0.08em] uppercase font-medium mt-0.5">
-                നിങ്ങളെ ബാധിക്കുന്നത്
+              <span className="text-[8px] text-white/30 tracking-[0.08em] uppercase font-medium mt-0.5">
+                Global Events → Kerala Impact
               </span>
             </div>
           </Link>
@@ -60,7 +58,14 @@ export default function Header() {
 
           {/* Right section */}
           <div className="flex items-center gap-2">
-            <LanguageToggle />
+            {/* Live indicator */}
+            <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/[0.08] border border-emerald-500/20">
+              <span className="relative flex h-1.5 w-1.5">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500" />
+              </span>
+              <span className="text-[10px] font-medium text-emerald-400/80">LIVE</span>
+            </div>
 
             {/* Mobile menu button */}
             <button

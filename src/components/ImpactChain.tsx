@@ -1,6 +1,6 @@
 'use client';
 
-import { ImpactItem, LEVEL_META, TOPIC_COLORS, ChainStep } from '@/lib/types';
+import { ImpactItem, LEVEL_META, ChainStep } from '@/lib/types';
 import TopicBadge from './TopicBadge';
 import ImpactDots from './ImpactDots';
 import { useEffect, useState } from 'react';
