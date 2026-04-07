@@ -3,6 +3,7 @@ import { GlobalEvent, ImpactChainStep, AffectedGroup, HiddenConnection } from '.
 import { RelevanceResult } from './relevanceEngine';
 import { getDiasporaByCountryCode } from './keralaDiaspora';
 import { KERALA_MACRO, GULF_NRI_DATA } from './keralaWorkerStats';
+import { getBrainContext, storeImpactReportMemory, getStoredImpactReport } from './chromaClient';
 
 let openai: OpenAI | null = null;
 try {
@@ -15,7 +16,7 @@ try {
 }
 
 // Cache to avoid duplicate API calls
-const generationCache = new Map<string, IntelligentAnalysis>();
+const generationCache = new Map<string, Promise<IntelligentAnalysis | null>>();
 
 export interface IntelligentAnalysis {
   impactChain: ImpactChainStep[];
@@ -104,97 +105,120 @@ export async function generateIntelligentAnalysis(
     return generationCache.get(cacheKey)!;
   }
 
-  const contextParts = [
-    `Event: ${event.title}`,
-    `Description: ${event.description || 'N/A'}`,
-    `Country: ${event.country} (${event.countryCode})`,
-    `Type: ${event.eventType}`,
-    `Severity: ${event.severity}/5`,
-    `Affected Districts: ${relevance.affectedDistricts.join(', ')}`,
-    `Impact Reason: ${relevance.reason}`,
-  ];
-
-  if (diaspora) {
-    contextParts.push(`Kerala Workers in ${diaspora.country}: ${diaspora.totalWorkers.toLocaleString()}`);
-    contextParts.push(`Top Sectors: ${diaspora.topSectors.join(', ')}`);
-    contextParts.push(`Avg Monthly Remittance: ₹${diaspora.avgMonthlyRemittance_INR.toLocaleString()}`);
-    contextParts.push(`Top Districts Sending Workers: ${diaspora.topDistricts.join(', ')}`);
+  // Check permanent Vector memory to see if we already analyzed this
+  const storedReport = await getStoredImpactReport(event.id);
+  if (storedReport) {
+    const resolvedPromise = Promise.resolve(storedReport);
+    generationCache.set(cacheKey, resolvedPromise);
+    return resolvedPromise;
   }
 
-  contextParts.push(`\nKerala Macro: Per capita ₹${KERALA_MACRO.perCapitaIncome_INR.toLocaleString()}/yr, Unemployment ${KERALA_MACRO.unemploymentRate_pct}%, NR Deposits ₹${KERALA_MACRO.NRDeposits_LakhCrore} lakh crore`);
-  contextParts.push(`Gulf NRI: ${GULF_NRI_DATA.totalNRIsAbroad.toLocaleString()} abroad, $${GULF_NRI_DATA.annualRemittance_USD_Billion}B annual remittance, ${GULF_NRI_DATA.familiesDependent.toLocaleString()} families dependent`);
+  // Run the generation asynchronously and lock the cache key immediately
+  const generationPromise = (async () => {
+    const contextParts = [
+      `Event: ${event.title}`,
+      `Description: ${event.description || 'N/A'}`,
+      `Country: ${event.country} (${event.countryCode})`,
+      `Type: ${event.eventType}`,
+      `Severity: ${event.severity}/5`,
+      `Affected Districts: ${relevance.affectedDistricts.join(', ')}`,
+      `Impact Reason: ${relevance.reason}`,
+    ];
 
-  if (historicalSimilar.length > 0) {
-    contextParts.push(`\nHistorical Precedents:`);
-    historicalSimilar.forEach(h => contextParts.push(`- ${h.title}: ${h.outcome}`));
-  }
-
-  // Groups already identified by relevance engine
-  if (relevance.affectedGroups.length > 0) {
-    contextParts.push(`\nGroups already identified by relevance engine (enhance these and find more):`);
-    relevance.affectedGroups.forEach(g => contextParts.push(`- ${g.groupName} (${g.estimatedCount})`));
-  }
-
-  // Dimensions checked
-  const relDims = relevance.dimensions.filter(d => d.isRelevant);
-  if (relDims.length > 0) {
-    contextParts.push(`\nRelevant dimensions: ${relDims.map(d => `${d.label}: ${d.connections.join('; ')}`).join(' | ')}`);
-  }
-
-  try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 90000); // 90 seconds to allow massive JSON generation
-
-    const completion = await openai.chat.completions.create(
-      {
-        messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
-          { role: 'user', content: contextParts.join('\n') },
-        ],
-        model: "meta/llama-3.1-405b-instruct",
-        temperature: 0.7,
-        top_p: 0.95,
-        max_tokens: 4096,
-        response_format: { type: 'json_object' },
-      },
-      { signal: controller.signal }
-    );
-
-    clearTimeout(timeoutId);
-
-    const content = completion.choices[0]?.message?.content || '{}';
-    const parsed = JSON.parse(content);
-
-    const result: IntelligentAnalysis = {
-      impactChain: Array.isArray(parsed.impactChain) ? parsed.impactChain : [],
-      affectedGroups: Array.isArray(parsed.affectedGroups) ? parsed.affectedGroups.map((g: Record<string, unknown>) => ({
-        groupName: g.groupName || '',
-        groupNameMl: g.groupNameMl || '',
-        icon: g.icon || '👥',
-        estimatedCount: String(g.estimatedCount || ''),
-        location: String(g.location || ''),
-        impactDescription: String(g.impactDescription || ''),
-        impactDescriptionMl: String(g.impactDescriptionMl || ''),
-        severityForGroup: Math.min(5, Math.max(1, Number(g.severityForGroup) || 3)) as 1 | 2 | 3 | 4 | 5,
-        specificActions: [],
-      })) : [],
-      hiddenConnections: Array.isArray(parsed.hiddenConnections) ? parsed.hiddenConnections.map((h: Record<string, unknown>) => ({
-        chain: Array.isArray(h.chain) ? h.chain.map(String) : [],
-        explanation: String(h.explanation || ''),
-        explanationMl: String(h.explanationMl || ''),
-      })) : [],
-      summaryEn: String(parsed.summaryEn || ''),
-      summaryMl: String(parsed.summaryMl || ''),
-    };
-
-    if (result.impactChain.length > 0 || result.affectedGroups.length > 0) {
-      generationCache.set(cacheKey, result);
-      return result;
+    if (diaspora) {
+      contextParts.push(`Kerala Workers in ${diaspora.country}: ${diaspora.totalWorkers.toLocaleString()}`);
+      contextParts.push(`Top Sectors: ${diaspora.topSectors.join(', ')}`);
+      contextParts.push(`Avg Monthly Remittance: ₹${diaspora.avgMonthlyRemittance_INR.toLocaleString()}`);
+      contextParts.push(`Top Districts Sending Workers: ${diaspora.topDistricts.join(', ')}`);
     }
 
-    return null;
-  } catch (error) {
-    console.error('[IntelligenceEngine] LLM failed:', event.id, (error as Error).message);
-    return null;
-  }
+    contextParts.push(`\nKerala Macro: Per capita ₹${KERALA_MACRO.perCapitaIncome_INR.toLocaleString()}/yr, Unemployment ${KERALA_MACRO.unemploymentRate_pct}%, NR Deposits ₹${KERALA_MACRO.NRDeposits_LakhCrore} lakh crore`);
+    contextParts.push(`Gulf NRI: ${GULF_NRI_DATA.totalNRIsAbroad.toLocaleString()} abroad, $${GULF_NRI_DATA.annualRemittance_USD_Billion}B annual remittance, ${GULF_NRI_DATA.familiesDependent.toLocaleString()} families dependent`);
+
+    const brainContext = await getBrainContext(event.title, event.country, event.eventType);
+    
+    contextParts.push('\n--- CHROMA DB PERMANENT MEMORY ---');
+    if (brainContext.similarImpacts) contextParts.push(`\nKnown Similar Past Impacts:\n${brainContext.similarImpacts}`);
+    if (brainContext.filteredImpacts) contextParts.push(`\nPattern Matching (Same Region/Type):\n${brainContext.filteredImpacts}`);
+    if (brainContext.knowledge) contextParts.push(`\nRetrieved Kerala Background Context:\n${brainContext.knowledge}`);
+    if (brainContext.connections) contextParts.push(`\nHistorical Ripple Anomalies:\n${brainContext.connections}`);
+
+    if (relevance.affectedGroups.length > 0) {
+      contextParts.push(`\nGroups already identified by relevance engine (enhance these and find more):`);
+      relevance.affectedGroups.forEach(g => contextParts.push(`- ${g.groupName} (${g.estimatedCount})`));
+    }
+
+    const relDims = relevance.dimensions.filter(d => d.isRelevant);
+    if (relDims.length > 0) {
+      contextParts.push(`\nRelevant dimensions: ${relDims.map(d => `${d.label}: ${d.connections.join('; ')}`).join(' | ')}`);
+    }
+
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 90000); // 90 seconds max
+
+      const completion = await openai.chat.completions.create(
+        {
+          messages: [
+            { role: 'system', content: SYSTEM_PROMPT },
+            { role: 'user', content: contextParts.join('\n') },
+          ],
+          model: "meta/llama-3.1-405b-instruct",
+          temperature: 0.7,
+          top_p: 0.95,
+          max_tokens: 4096,
+          response_format: { type: 'json_object' },
+        },
+        { signal: controller.signal }
+      );
+
+      clearTimeout(timeoutId);
+
+      const content = completion.choices[0]?.message?.content || '{}';
+      const parsed = JSON.parse(content);
+
+      const result: IntelligentAnalysis = {
+        impactChain: Array.isArray(parsed.impactChain) ? parsed.impactChain : [],
+        affectedGroups: Array.isArray(parsed.affectedGroups) ? parsed.affectedGroups.map((g: Record<string, unknown>) => ({
+          groupName: g.groupName || '',
+          groupNameMl: g.groupNameMl || '',
+          icon: g.icon || '👥',
+          estimatedCount: String(g.estimatedCount || ''),
+          location: String(g.location || ''),
+          impactDescription: String(g.impactDescription || ''),
+          impactDescriptionMl: String(g.impactDescriptionMl || ''),
+          severityForGroup: Math.min(5, Math.max(1, Number(g.severityForGroup) || 3)) as 1 | 2 | 3 | 4 | 5,
+          specificActions: [],
+        })) : [],
+        hiddenConnections: Array.isArray(parsed.hiddenConnections) ? parsed.hiddenConnections.map((h: Record<string, unknown>) => ({
+          chain: Array.isArray(h.chain) ? h.chain.map(String) : [],
+          explanation: String(h.explanation || ''),
+          explanationMl: String(h.explanationMl || ''),
+        })) : [],
+        summaryEn: String(parsed.summaryEn || ''),
+        summaryMl: String(parsed.summaryMl || ''),
+      };
+
+      if (result.impactChain.length > 0 || result.affectedGroups.length > 0) {
+        // Asynchronously store memory engrams into Vector DB Permanent Memory
+        storeImpactReportMemory(event.id, result, {
+           title: event.title,
+           country: event.country,
+           eventType: event.eventType,
+           severity: event.severity,
+           timestamp: new Date().toISOString()
+        });
+        
+        return result;
+      }
+
+      return null;
+    } catch (error) {
+      console.error('[IntelligenceEngine] LLM failed:', event.id, (error as Error).message);
+      return null;
+    }
+  })();
+
+  generationCache.set(cacheKey, generationPromise);
+  return generationPromise;
 }

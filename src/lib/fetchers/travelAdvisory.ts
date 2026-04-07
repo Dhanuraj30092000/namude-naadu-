@@ -13,7 +13,7 @@ export async function fetchTravelAdvisories(): Promise<TravelAdvisory[]> {
     const response = await fetch(ADVISORY_URL, {
       next: { revalidate: 86400 }, // 24 hour cache
       headers: { 'User-Agent': 'NaduNammude/2.0' },
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(5000),
     });
 
     if (!response.ok) {

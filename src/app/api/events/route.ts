@@ -24,15 +24,18 @@ export async function GET() {
 
     // Process each event through relevance engine
     const reports: KeralaImpactReport[] = [];
+    const relevantEvents: { event: typeof aggregated.events[0]; relevance: ReturnType<typeof checkKeralaRelevance> }[] = [];
 
     for (const event of aggregated.events) {
       const relevance = checkKeralaRelevance(event);
 
       if (relevance.isRelevant) {
+        relevantEvents.push({ event, relevance });
         const report = await generateImpactReport({
           event,
           relevance,
           exchangeRates,
+          skipLLM: true, // skip heavy LLM to return response instantly
         });
         reports.push(report);
       }
@@ -43,6 +46,33 @@ export async function GET() {
       if (b.severity !== a.severity) return b.severity - a.severity;
       return new Date(b.event.timestamp).getTime() - new Date(a.event.timestamp).getTime();
     });
+
+    // Background Trigger: Automatically kick off the heavy LLM analysis for events from the last 2 days
+    try {
+      const twoDaysAgo = new Date(Date.now() - 48 * 60 * 60 * 1000);
+      const recentEventsToPreprocess = reports.filter(r => new Date(r.event.timestamp) >= twoDaysAgo);
+
+      // Run sequentially in background to avoid Nvidia NIM rate limits
+      (async () => {
+        for (const report of recentEventsToPreprocess) {
+          const matchingBaseEvent = relevantEvents.find(re => re.event.id === report.event.id);
+          if (matchingBaseEvent) {
+             try {
+                await generateImpactReport({ 
+                    event: matchingBaseEvent.event, 
+                    relevance: matchingBaseEvent.relevance, 
+                    exchangeRates, 
+                    skipLLM: false 
+                });
+             } catch (e) {
+                 console.error("[API Background] LLM preprocessing failed for", report.event.id, e);
+             }
+          }
+        }
+      })();
+    } catch (e) {
+       console.error("Failed to kick off background pre-processing:", e);
+    }
 
     return NextResponse.json({
       reports: reports.slice(0, 30),

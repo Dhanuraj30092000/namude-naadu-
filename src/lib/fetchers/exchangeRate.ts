@@ -34,7 +34,7 @@ export async function fetchExchangeRates(): Promise<ExchangeRates | null> {
     const response = await fetch(BASE_URL, {
       next: { revalidate: 3600 }, // 1 hour cache
       headers: { 'User-Agent': 'NaduNammude/2.0' },
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(5000),
     });
 
     if (!response.ok) {

@@ -1,114 +1,203 @@
-// A singleton instance of ChromaClient
-let chromaClient: any = null;
-let isChromaAvailable = true;
-let isInitialized = false;
+// ============================================
+// Nadu Nammude — ChromaDB Permanent Memory Engine
+// ============================================
 
-const COLLECTION_NAME = "historical_events";
+import { IntelligentAnalysis } from './intelligenceEngine';
 
-// Initialize asynchronously
-async function initChroma() {
-  if (isInitialized) return;
-  try {
-    // const { ChromaClient } = await import('chromadb');
-    // chromaClient = new ChromaClient({ path: "http://localhost:8000" });
-    chromaClient = null;
-    isChromaAvailable = false;
-    isInitialized = true;
-  } catch (e) {
-    isChromaAvailable = false;
-    isInitialized = true;
-  }
-}
-
-export async function getSimilarHistoricalEvents(query: string, eventType: string, countryCode: string) {
-  if (!isInitialized) {
-    await initChroma();
-  }
-  if (!chromaClient || !isChromaAvailable) {
-    return fallbackHistoricalEvents(eventType, countryCode);
-  }
-
-  try {
-    let collection;
-    try {
-      collection = await chromaClient.getOrCreateCollection({ name: COLLECTION_NAME });
-    } catch (err: any) {
-      if (err.name === 'ChromaConnectionError' || err.message?.includes('Failed to connect')) {
-        isChromaAvailable = false;
-        return fallbackHistoricalEvents(eventType, countryCode);
-      }
-      throw err;
+// Custom embedding function bridging NVIDIA NIM Nemotron-1B-v2 (Native Malayalam/Arabic capable!)
+export class NIMEmbeddingFunction {
+    private apiKey: string;
+    constructor(apiKey: string) {
+        this.apiKey = apiKey;
     }
     
-    // We try to query
-    const results = await collection.query({
-      queryTexts: [query],
-      nResults: 2,
-    });
+    public async generate(texts: string[]): Promise<number[][]> {
+        try {
+            const response = await fetch("https://integrate.api.nvidia.com/v1/embeddings", {
+                method: 'POST',
+                headers: {
+                    'Authorization': `Bearer ${this.apiKey}`,
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                    input: texts,
+                    model: "nvidia/llama-nemotron-embed-1b-v2",
+                    input_type: "query",
+                    encoding_format: "float",
+                    truncate: "NONE"
+                })
+            });
 
-    if (!results.documents || results.documents.length === 0 || results.documents[0].length === 0) {
-      return fallbackHistoricalEvents(eventType, countryCode);
-    }
+            if (!response.ok) {
+               console.error("[NIM Embed] HTTP Error:", response.status);
+               // return zero vector fallback rather than completely crashing the RAG pipeline
+               return texts.map(() => Array(1024).fill(0));
+            }
 
-    // Format results to match the historical structure
-    const retrieved = [];
-    for (let i = 0; i < results.documents[0].length; i++) {
-        const doc = results.documents[0][i];
-        if (doc) {
-           // We expect the document to contain the JSON serialized historical event
-           try {
-             retrieved.push(JSON.parse(doc as string));
-           } catch {
-             retrieved.push({ title: doc, outcome: 'Historical precedent based on semantic similarity.' });
-           }
+            const data = await response.json();
+            return data.data.map((d: any) => d.embedding);
+        } catch (err) {
+            console.error("[NIM Embed] Network Error:", err);
+            return texts.map(() => Array(1024).fill(0));
         }
     }
-    
-    return retrieved;
-  } catch (err: any) {
-    if (err.name !== 'ChromaConnectionError' && !err.message?.includes('Failed to connect')) {
-      console.error("ChromaDB query failed, falling back to static historical data.", err);
+}
+
+// Global Collections
+let chromaClient: any = null;
+let collect_impact_reports: any = null;
+let collect_kerala_knowledge: any = null;
+let collect_world_connections: any = null;
+let collect_event_outcomes: any = null;
+
+let isChromaAvailable = false;
+let isInitialized = false;
+
+export async function initChroma() {
+    if (isInitialized) return;
+    try {
+        const { ChromaClient } = await import('chromadb');
+        chromaClient = new ChromaClient({ path: "http://localhost:8000" });
+        
+        // Test connection
+        await chromaClient.heartbeat();
+
+        const embedder = new NIMEmbeddingFunction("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");
+
+        collect_impact_reports = await chromaClient.getOrCreateCollection({ name: "impact_reports", embeddingFunction: embedder });
+        collect_kerala_knowledge = await chromaClient.getOrCreateCollection({ name: "kerala_knowledge", embeddingFunction: embedder });
+        collect_world_connections = await chromaClient.getOrCreateCollection({ name: "world_connections", embeddingFunction: embedder });
+        collect_event_outcomes = await chromaClient.getOrCreateCollection({ name: "event_outcomes", embeddingFunction: embedder });
+        
+        isChromaAvailable = true;
+        console.log("✅ ChromaDB Connected with NIM Nemotron Embeddings");
+    } catch (e) {
+        // Will silently fall back if backend python server isn't spun up yet
+        isChromaAvailable = false;
+    } finally {
+        isInitialized = true;
     }
-    isChromaAvailable = false;
-    return fallbackHistoricalEvents(eventType, countryCode);
+}
+
+// RAG Execution pipeline
+export async function getBrainContext(title: string, country: string, eventType: string) {
+  if (!isInitialized) await initChroma();
+  if (!isChromaAvailable) return { similarImpacts: "", filteredImpacts: "", knowledge: "", connections: "" };
+
+  const genericSearchStr = `${title} in ${country}`;
+  
+  try {
+      // 1. Similarity search across generic impact reports
+      const p1 = collect_impact_reports.query({
+         queryTexts: [genericSearchStr], nResults: 2
+      });
+      
+      // 2. Strict filtering constraints
+      const p2 = collect_impact_reports.query({
+         queryTexts: [genericSearchStr], 
+         nResults: 2,
+         where: { 
+             "$and": [
+                 { country: { "$eq": country } },
+                 { event_type: { "$eq": eventType } }
+             ]
+         }
+      });
+
+      // 3. Relevant static structural facts about Kerala
+      const p3 = collect_kerala_knowledge.query({
+         queryTexts: [genericSearchStr], nResults: 3
+      });
+
+      // 4. Look up previously identified anomaly patterns
+      const p4 = collect_world_connections.query({
+         queryTexts: [genericSearchStr], nResults: 3
+      });
+
+      // We use catch for empty DB exceptions on first run
+      const [r1, r2, r3, r4] = await Promise.all([
+         p1.catch(() => ({documents: []})),
+         p2.catch(() => ({documents: []})),
+         p3.catch(() => ({documents: []})),
+         p4.catch(() => ({documents: []}))
+      ]);
+
+      return {
+        similarImpacts: r1.documents?.[0]?.join('\n----\n') || '',
+        filteredImpacts: r2.documents?.[0]?.join('\n----\n') || '',
+        knowledge: r3.documents?.[0]?.join('\n----\n') || '',
+        connections: r4.documents?.[0]?.join('\n----\n') || '',
+      }
+  } catch (e) {
+      console.error("ChromaDB Query Error:", e);
+      return { similarImpacts: "", filteredImpacts: "", knowledge: "", connections: "" };
   }
 }
 
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-function fallbackHistoricalEvents(eventType: string, _countryCode: string) {
-  // We use the existing static mapping that was previously in impactChainGenerator
-  const history: Record<string, { title: string; year: number; outcome: string }[]> = {
-    conflict: [
-      { title: 'Gulf War 1990 — Mass evacuation of Keralites', year: 1990, outcome: 'India evacuated 1.7 lakh Indians, majority Keralites, from Kuwait in 59 days. Many returned with nothing.' },
-      { title: 'Iraq War 2003 — Kerala workers stranded', year: 2003, outcome: 'Thousands of Kerala workers in Gulf faced job losses as regional economy slowed. Remittances dipped 15% that year.' },
-    ],
-    natural_disaster: [
-      { title: 'Kerala Floods 2018', year: 2018, outcome: 'Worst flooding in 100 years. 483 died, 14 lakh displaced. ₹40,000 crore economic damage. Gulf Keralites sent massive emergency remittances.' },
-      { title: 'Kerala Floods 2019', year: 2019, outcome: 'Consecutive year flooding. Wayanad, Malappuram worst hit. Emergency protocols still inadequate.' },
-      { title: 'Wayanad Landslides 2024', year: 2024, outcome: 'Massive landslides in Chooralmala and Mundakkai. Over 200 killed. Entire settlements buried.' },
-    ],
-    disease_outbreak: [
-      { title: 'Nipah Virus 2018 — Kerala', year: 2018, outcome: 'Kerala contained Nipah with 17 deaths. Strict contact tracing. International flights monitored.' },
-      { title: 'COVID-19 2020', year: 2020, outcome: '20 lakh+ Kerala NRIs returned. Gulf jobs lost. Remittances crashed. Kerala\'s ₹1 lakh crore remittance economy disrupted for 2 years.' },
-    ],
-    oil_price: [
-      { title: 'Oil Price Crash 2014-15', year: 2014, outcome: 'Gulf construction projects stalled. 2 lakh Kerala workers returned. Malappuram and Thrissur real estate markets dropped 20%.' },
-      { title: 'Oil Price Crash 2020', year: 2020, outcome: 'COVID + oil crash double blow. Gulf employers cut salaries 30-50%. Return migration spiked 38%.' },
-    ],
-    economic_crisis: [
-      { title: 'Global Financial Crisis 2008', year: 2008, outcome: 'Dubai property crash. Kerala construction workers lost jobs in thousands. Remittance growth slowed for 3 years.' },
-    ],
-    currency_change: [
-      { title: 'Rupee Depreciation 2022', year: 2022, outcome: 'INR fell to ₹83/USD. Gulf remittances temporarily worth more in rupees. Silver lining for Kerala families but short-lived.' },
-    ],
-    shipping_disruption: [
-      { title: 'Houthi Red Sea Attacks 2024', year: 2024, outcome: 'Shipping rerouted around Africa. Kerala import costs rose 15-20%. Medicine and electronics prices increased.' },
-    ],
-  };
+// Retrieves a specifically identified past analysis report directly if it exists
+export async function getStoredImpactReport(eventId: string): Promise<IntelligentAnalysis | null> {
+    if (!isInitialized) await initChroma();
+    if (!isChromaAvailable || !collect_impact_reports) return null;
+    
+    try {
+        const result = await collect_impact_reports.get({
+            ids: [eventId]
+        });
+        
+        if (result && result.documents && result.documents.length > 0 && result.documents[0]) {
+            return JSON.parse(result.documents[0] as string) as IntelligentAnalysis;
+        }
+    } catch (e) {
+        console.error("Failed to retrieve stored memory from Chroma:", e);
+    }
+    return null;
+}
 
-  const results: { title: string; year: number; outcome: string }[] = [];
-  if (history[eventType]) {
-    results.push(...history[eventType]);
-  }
-  return results.slice(0, 3);
+// Submits newly reasoned discoveries back into the active Vector DB bounds
+export async function storeImpactReportMemory(eventId: string, report: IntelligentAnalysis, eventArgs: { title: string, country: string, eventType: string, severity: number, timestamp: string }) {
+   if (!isInitialized) await initChroma();
+   if (!isChromaAvailable) return;
+   
+   try {
+       await collect_impact_reports.upsert({
+           ids: [eventId],
+           documents: [JSON.stringify(report)],
+           metadatas: [{
+               event_type: eventArgs.eventType,
+               country: eventArgs.country,
+               affected_groups: report.affectedGroups.map(g => g.groupName).join(','),
+               severity: eventArgs.severity,
+               date: eventArgs.timestamp,
+               resolved: "false"
+           }]
+       });
+
+       for (let i = 0; i < report.hiddenConnections.length; i++) {
+           const conn = report.hiddenConnections[i];
+           const connId = `${eventId}-conn-${i}`;
+           await collect_world_connections.upsert({
+               ids: [connId],
+               documents: [JSON.stringify(conn)],
+               metadatas: [{
+                   trigger_event_type: eventArgs.eventType,
+                   country: eventArgs.country
+               }]
+           });
+       }
+   } catch (e) {
+       console.error("Failed to store memories in Chroma:", e);
+   }
+}
+
+// Deprecated fallback mock
+export async function getSimilarHistoricalEvents(query: string, eventType: string, countryCode: string) {
+    return [];
+}
+
+export async function populateKeralaKnowledgeStatic(id: string, text: string, metadata: any) {
+    if (!isInitialized) await initChroma();
+    if (!isChromaAvailable || !collect_kerala_knowledge) return;
+    return collect_kerala_knowledge.upsert({
+        ids: [id], documents: [text], metadatas: [metadata]
+    });
 }

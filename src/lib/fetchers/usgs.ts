@@ -14,7 +14,7 @@ export async function fetchUSGSEarthquakes(): Promise<GlobalEvent[]> {
     const response = await fetch(USGS_URL, {
       next: { revalidate: 900 }, // 15 min cache
       headers: { 'User-Agent': 'NaduNammude/2.0' },
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(5000),
     });
 
     if (!response.ok) {

@@ -72,7 +72,7 @@ export async function fetchReliefWebEvents(): Promise<GlobalEvent[]> {
         'User-Agent': 'NaduNammude/2.0',
         'Accept': 'application/json'
       },
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(5000),
     });
 
     if (!response.ok) {

@@ -15,7 +15,7 @@ export async function fetchOilPrices(): Promise<OilPrice[]> {
       'https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.json',
       {
         next: { revalidate: 3600 },
-        signal: AbortSignal.timeout(8000),
+        signal: AbortSignal.timeout(5000),
       }
     );
 

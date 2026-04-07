@@ -68,6 +68,34 @@ export default async function HomePage() {
 
     reports = reports.slice(0, 30);
 
+    // Background Trigger: Automatically kick off the heavy LLM analysis for all events from the last 2 days
+    // so they are continuously pre-processing in the background
+    try {
+      const twoDaysAgo = new Date(Date.now() - 48 * 60 * 60 * 1000);
+      const recentEventsToPreprocess = reports.filter(r => new Date(r.event.timestamp) >= twoDaysAgo);
+      
+      // Run sequentially in background to avoid Nvidia NIM rate limits
+      (async () => {
+        for (const report of recentEventsToPreprocess) {
+          const matchingBaseEvent = relevantEvents.find(re => re.event.id === report.event.id);
+          if (matchingBaseEvent) {
+             try {
+                await generateImpactReport({ 
+                    event: matchingBaseEvent.event, 
+                    relevance: matchingBaseEvent.relevance, 
+                    exchangeRates: rates, 
+                    skipLLM: false // explicitly do the heavy LLM here
+                });
+             } catch (e) {
+                 console.error("[Background] LLM preprocessing failed for", report.event.id, e);
+             }
+          }
+        }
+      })();
+    } catch (e) {
+       console.error("Failed to kick off background pre-processing:", e);
+    }
+
     meta = {
       totalEventsScanned: aggregated.events.length,
       keralaRelevant: reports.length,

@@ -49,7 +49,7 @@ export async function fetchGDACSEvents(): Promise<GlobalEvent[]> {
         'User-Agent': 'NaduNammude/2.0 (Kerala Impact Monitor)',
         Accept: 'application/rss+xml, application/xml, text/xml',
       },
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(5000),
     });
 
     if (!response.ok) {
